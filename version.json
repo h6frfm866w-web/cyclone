@@ -1,0 +1,7 @@
+{
+ "version": "1.1.0",
+ "url": "https://raw.githubusercontent.com/h6frfm866w-web/cyclone/main/Cyclone.pyw",
+ "sha256": "0e4548b94184a26989970a6dba2f976c6faca52e007ed868d5c50d001a229cc6",
+ "min_python": "3.10",
+ "notes": "- Update from inside the app: Settings > Updates, or the Update now bar\n- Ko-fi support button in Settings\n- Fixed stray text at the bottom of Settings"
+}

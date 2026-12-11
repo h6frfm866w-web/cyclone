@@ -17,6 +17,7 @@ overheating, data loss, voided warranties or other problems. See LICENSE and DIS
 import base64
 import ctypes
 import glob
+import hashlib
 import io
 import json
 import math
@@ -38,10 +39,12 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP = "Cyclone"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 PORT = 47821
 IS_WIN = os.name == "nt"
 LHM_VERSION = "0.9.6"
+UPDATE_URL = os.environ.get("CYCLONE_UPDATE_URL",
+                            "https://raw.githubusercontent.com/h6frfm866w-web/cyclone/main/version.json")
 PIP_PACKAGES = ["psutil", "pythonnet", "pystray", "pillow", "openrgb-python"]
 SIM = "--sim" in sys.argv
 
@@ -228,6 +231,10 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
     <div class="seg" id="modeSeg"><button data-m="easy">Easy</button><button data-m="cool">Cool</button></div>
     <button class="iconbtn" id="themeBtn" title="Dark / light"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
   </header>
+  <div id="updBar" class="hidden" style="display:flex;align-items:center;gap:12px;padding:10px 20px;background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 22%,var(--bg2)),color-mix(in srgb,var(--a2) 22%,var(--bg2)));border-bottom:1px solid var(--line)">
+    <b>⬆ Update available:</b><span id="updBarText"></span><div class="spacer"></div>
+    <button class="btn primary" onclick="installUpdate()">Update now</button><button class="btn" onclick="this.parentElement.classList.add('hidden');UPD_HIDE=1">Later</button>
+  </div>
   <div class="shell">
     <nav class="side" id="side">
       <button data-p="dash"><svg><use href="#i-dash"/></svg>Dashboard</button>
@@ -379,6 +386,18 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
               <button class="btn danger" id="setQuit">Quit Cyclone</button>
             </div>
           </div>
+          <div class="card" style="grid-column:1/-1">
+            <div class="row" style="justify-content:space-between"><h2 style="margin:0">Updates</h2><span class="tag" id="updTag">-</span></div>
+            <p class="muted" id="updText" style="margin:10px 0"></p>
+            <div class="note hidden" id="updNotes" style="white-space:pre-wrap"></div>
+            <div class="prog hidden" id="updProg" style="margin:10px 0"><i style="width:0"></i></div>
+            <div class="row">
+              <button class="btn" id="updCheck">Check for updates</button>
+              <button class="btn primary hidden" id="updInstall" onclick="installUpdate()">Update now</button>
+              <span class="row small muted" style="margin-left:auto;gap:8px">Check automatically<label class="switch"><input type="checkbox" id="updAuto"><i></i></label></span>
+            </div>
+            <p class="small muted" style="margin-bottom:0">Updates come from the official GitHub page. Cyclone checks the download's fingerprint (SHA-256) before installing, keeps a backup of the old version, then restarts. Fans go back to automatic for a few seconds while it restarts.</p>
+          </div>
           <div class="card" style="grid-column:1/-1;display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:linear-gradient(135deg,color-mix(in srgb,#ff5e5b 18%,var(--card)),color-mix(in srgb,#ffdd00 14%,var(--card)))">
             <div style="font-size:42px;line-height:1">☕</div>
             <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">Enjoying Cyclone?</h2>
@@ -389,7 +408,7 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
             <h2>Log</h2><pre class="small muted" id="logBox" style="white-space:pre-wrap;max-height:200px;overflow:auto;margin:0"></pre>
           </div>
         </div>
-        <p class="small muted" style="margin-top:18px">Cyclone is provided as is, with no warranty. You agreed to use it at your own risk${""}<span id="agreedAt"></span>.</p>
+        <p class="small muted" style="margin-top:18px">Cyclone is provided as is, with no warranty. You agreed to use it at your own risk<span id="agreedAt"></span>.</p>
       </section>
     </main>
   </div>
@@ -929,6 +948,8 @@ $("#histClear").onclick = () => api("/api/history/clear", {}).then(refresh);
 function segSync(sel, v) { $$(sel + " button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); }
 function renderSettings() {
   const s = ST.settings;
+  renderUpdate();
+  $("#agreedAt").textContent = s.agreed_at ? " on " + s.agreed_at : "";
   segSync("#setTheme", s.theme); segSync("#setMode", s.ui_mode); segSync("#setUnits", s.units);
   if (document.activeElement !== $("#setAuto")) $("#setAuto").checked = s.autostart;
   if (document.activeElement !== $("#setDesk")) $("#setDesk").checked = s.desktop_shortcut;
@@ -950,6 +971,44 @@ $("#setApplyStart").onclick = () => api("/api/setup/shortcuts", { desktop: $("#s
 $("#setRerun").onclick = () => openWizard(0);
 $("#setRestart").onclick = () => api("/api/sensors/restart", {}).then(() => { fanIds = ""; toast("Sensors restarted"); refresh(); });
 $("#setQuit").onclick = () => { if (confirm("Quit Cyclone? Fans go back to automatic.")) api("/api/quit", {}).then(() => document.body.innerHTML = "<h2 style='padding:40px'>Cyclone closed. Fans are back on automatic.</h2>"); };
+let UPD_HIDE = 0, UPD_WAIT = null;
+function renderUpdate() {
+  const u = ST.update || {}, j = ST.jobs.update;
+  $("#updTag").textContent = "You have " + ST.version;
+  $("#updTag").className = "tag " + (u.available ? "warn" : "ok");
+  $("#updText").textContent = j && j.running ? j.text :
+    j && j.error ? j.error :
+    u.error ? u.error :
+    u.available ? `Cyclone ${u.latest} is ready to install.` :
+    u.checked ? `You have the newest version. Last checked ${new Date(u.checked * 1000).toLocaleTimeString()}.` : "Not checked yet.";
+  $("#updText").style.color = (j && j.error) || u.error ? "var(--bad)" : "";
+  $("#updNotes").classList.toggle("hidden", !(u.available && u.notes)); $("#updNotes").textContent = u.notes ? "What's new:\n" + u.notes : "";
+  $("#updInstall").classList.toggle("hidden", !u.available || !!(j && j.running));
+  $("#updInstall").textContent = "Update to " + (u.latest || "");
+  $("#updCheck").disabled = !!(j && j.running);
+  $("#updProg").classList.toggle("hidden", !(j && j.running)); $("#updProg i").style.width = ((j && j.progress) || 0) + "%";
+  if (document.activeElement !== $("#updAuto")) $("#updAuto").checked = ST.settings.auto_update_check !== false;
+}
+function renderUpdBar() {
+  const u = (ST && ST.update) || {};
+  $("#updBar").classList.toggle("hidden", !u.available || UPD_HIDE || !ST.settings.agreed);
+  if (u.available) $("#updBarText").textContent = `Cyclone ${u.latest} (you have ${ST.version})`;
+}
+$("#updCheck").onclick = () => api("/api/update/check", {}).then(r => { toast(r.available ? "Update " + r.latest + " found" : r.error || "You're up to date"); refresh(); });
+$("#updAuto").onchange = e => set({ auto_update_check: e.target.checked });
+async function installUpdate() {
+  if (GAME) return;
+  await api("/api/update/install", {});
+  toast("Updating Cyclone...");
+  const from = ST.version;
+  UPD_WAIT = setInterval(async () => {
+    try {
+      const r = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (r.version && r.version !== from) { clearInterval(UPD_WAIT); location.reload(); }
+    } catch (e) { $("#pills").innerHTML = `<span class="pill warn"><i></i>Restarting Cyclone...</span>`; }
+  }, 1000);
+  setTimeout(() => { if (UPD_WAIT) { clearInterval(UPD_WAIT); UPD_WAIT = null; refresh(); } }, 60000);
+}
 function installPawn() { api("/api/setup/pawnio", {}).then(() => { toast("Installing PawnIO..."); refresh(); }); }
 
 // ---------------------------------------------------------------- wizard
@@ -1030,6 +1089,7 @@ async function refresh() {
     ST = await api("/api/state");
     applyLook();
     if (!ST.settings.agreed) { $("#agree").classList.add("on"); return; }
+    renderUpdBar();
     renderWizard();
     if (!ST.settings.setup_done && !$("#wizard").classList.contains("on") && !GAME) openWizard(0);
   } catch (e) {
@@ -1342,6 +1402,7 @@ DEFAULTS = {
             "use_openrgb": True, "openrgb_host": "127.0.0.1",
             "openrgb_port": 6742},
     "test": {"seconds": 60},
+    "auto_update_check": True,
     "autostart": False,
     "desktop_shortcut": True,
     "history": [],
@@ -2520,6 +2581,104 @@ def job_openrgb(job):
 
 
 # ============================================================================
+# Updates from GitHub
+# ============================================================================
+UPDATE = {"checked": 0, "latest": None, "notes": "", "available": False, "error": "", "url": "", "sha256": ""}
+
+
+def vtuple(v):
+    try:
+        return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
+    except Exception:
+        return (0,)
+
+
+def check_update():
+    try:
+        req = urllib.request.Request(UPDATE_URL + ("&" if "?" in UPDATE_URL else "?") + "t=%d" % time.time(),
+                                     headers={"User-Agent": APP + "/" + VERSION, "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            info = json.loads(r.read().decode("utf-8"))
+        UPDATE.update({"checked": time.time(), "latest": info.get("version"), "notes": info.get("notes", ""),
+                       "url": info.get("url", ""), "sha256": (info.get("sha256") or "").lower(), "error": "",
+                       "min_python": info.get("min_python", "3.10")})
+        UPDATE["available"] = vtuple(info.get("version")) > vtuple(VERSION)
+        if UPDATE["available"]:
+            log("update available:", info.get("version"))
+    except Exception as e:
+        UPDATE.update({"checked": time.time(), "error": "Couldn't check for updates (%s)" % type(e).__name__})
+    return UPDATE
+
+
+def running_script():
+    return os.path.abspath(sys.argv[0])
+
+
+def job_update(job):
+    job["text"] = "Checking for the newest version"
+    check_update()
+    if UPDATE["error"]:
+        raise RuntimeError(UPDATE["error"])
+    if not UPDATE["available"]:
+        job["text"] = "You already have the newest version (%s)" % VERSION
+        job["progress"] = 100
+        return
+    url, want = UPDATE["url"], UPDATE["sha256"]
+    if not url.startswith("https://") and "CYCLONE_UPDATE_URL" not in os.environ:
+        raise RuntimeError("Update link isn't secure, so it was skipped.")
+    job["text"], job["progress"] = "Downloading Cyclone %s" % UPDATE["latest"], 20
+    data = _fetch(url + ("&" if "?" in url else "?") + "t=%d" % time.time(), timeout=60)
+    got = hashlib.sha256(data).hexdigest()
+    if not want or got != want:
+        raise RuntimeError("The download didn't match its checksum, so nothing was changed. Try again in a few minutes.")
+    if b'APP = "Cyclone"' not in data or b'UI_HTML = r"""<!doctype html>' not in data:
+        raise RuntimeError("The download doesn't look like a Cyclone app file, so nothing was changed.")
+    job["text"], job["progress"] = "Installing", 70
+    dst = running_script()
+    backup = dst + ".backup"
+    try:
+        shutil.copy2(dst, backup)
+    except Exception:
+        pass
+    tmp = dst + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dst)
+    log("updated to", UPDATE["latest"], "- restarting")
+    job["text"], job["progress"] = "Restarting Cyclone %s" % UPDATE["latest"], 95
+    threading.Thread(target=restart_backend, daemon=True).start()
+
+
+def restart_backend():
+    time.sleep(1.0)
+    try:
+        CORE.alive = False
+        CORE.restore_all()
+    except Exception:
+        pass
+    args = [pythonw_exe(), running_script(), "--backend", "--restart"] + [a for a in sys.argv[1:] if a == "--sim"]
+    try:
+        SERVER.server_close()
+    except Exception:
+        pass
+    try:
+        if TRAY:
+            TRAY.stop()
+    except Exception:
+        pass
+    subprocess.Popen(args, creationflags=NO_WINDOW, cwd=DATA_DIR)
+    os._exit(0)
+
+
+def update_loop():
+    time.sleep(8)
+    while True:
+        if S.get("auto_update_check", True) and S.get("agreed"):
+            check_update()
+        time.sleep(6 * 3600)
+
+
+# ============================================================================
 # Jobs started from the UI
 # ============================================================================
 CORE = None
@@ -2622,6 +2781,14 @@ def job_pawnio(job):
 # HTTP API
 # ============================================================================
 TOKEN = secrets.token_urlsafe(18)
+if "--restart" in sys.argv:
+    try:
+        with open(TOKEN_PATH, "r") as _f:
+            _old = _f.read().strip()
+            if _old:
+                TOKEN = _old  # keep the open window connected after an update
+    except Exception:
+        pass
 
 
 def fan_json(f):
@@ -2647,7 +2814,7 @@ def state_json():
         "settings": {k: v for k, v in S.data.items() if k != "fans"},
         "jobs": c.jobs, "notes": c.hw.notes,
         "openrgb": {"status": RGB.orgb_status, "devices": RGB.orgb_devices, "installed": SIM or bool(find_openrgb())},
-        "test_running": c.test is not None, "log": LOG_LINES[-30:],
+        "test_running": c.test is not None, "log": LOG_LINES[-30:], "update": UPDATE,
     }
     return st
 
@@ -2768,6 +2935,11 @@ class Handler(BaseHTTPRequestHandler):
                 RGB.orgb = None
             S.patch({"rgb": cfg})
             RGB.apply()
+            return {"ok": True}
+        if path == "/api/update/check":
+            return check_update()
+        if path == "/api/update/install":
+            run_job("update", job_update)
             return {"ok": True}
         if path == "/api/rgb/setup":
             run_job("openrgb", job_openrgb)
@@ -2957,9 +3129,13 @@ def launch():
 
 def backend(open_ui=True):
     global CORE, SERVER
-    try:
-        SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
+    for attempt in range(40 if "--restart" in sys.argv else 1):
+        try:
+            SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(0.5)
+    else:
         log("already running")
         return
     with open(TOKEN_PATH, "w") as f:
@@ -2971,6 +3147,7 @@ def backend(open_ui=True):
     atexit.register(lambda: CORE.restore_all())
     threading.Thread(target=CORE.loop, daemon=True).start()
     threading.Thread(target=RGB.run, daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
     if S.get("rgb").get("use_openrgb"):
         threading.Thread(target=lambda: (start_openrgb_server(), RGB.connect_openrgb(), RGB.apply()), daemon=True).start()
     start_tray()

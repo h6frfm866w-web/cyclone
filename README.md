@@ -47,6 +47,8 @@ The setup wizard will:
 - offer to install [OpenRGB](https://openrgb.org) for lighting
 - create a desktop shortcut and (optionally) start with Windows
 
+**Updates:** Cyclone checks this GitHub page for new versions (you can turn that off in Settings). When one is out, an **Update now** bar appears. It downloads the new `Cyclone.pyw`, checks its SHA-256 fingerprint against `version.json`, keeps a backup of the old file, and restarts.
+
 Cyclone copies itself to `%LOCALAPPDATA%\Cyclone`. It keeps running in the system tray so your fan settings keep working when the window is closed. Use **Quit** in the tray or in Settings to stop it, and the fans go back to automatic.
 
 **Try it without touching any hardware:** `python Cyclone.pyw --sim` runs a pretend PC.
@@ -65,6 +67,12 @@ Cyclone copies itself to `%LOCALAPPDATA%\Cyclone`. It keeps running in the syste
 | ![Storm Core](screenshots/storm-core.png) | ![Result](screenshots/result.png) |
 
 *Screenshots were taken in demo mode (`--sim`), so the numbers are pretend.*
+
+## Releasing an update (for the maintainer)
+1. Change `VERSION` in `src/app.py` and run `python build.py`.
+2. Update `version.json`: the new version, short notes, and the SHA-256 of the new `Cyclone.pyw`
+   (`python -c "import hashlib;print(hashlib.sha256(open('Cyclone.pyw','rb').read()).hexdigest())"`).
+3. Commit both files together.
 
 ## Building from source
 `Cyclone.pyw` is built from `src/app.py` and `src/ui.html`:

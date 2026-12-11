@@ -17,6 +17,7 @@ overheating, data loss, voided warranties or other problems. See LICENSE and DIS
 import base64
 import ctypes
 import glob
+import hashlib
 import io
 import json
 import math
@@ -38,10 +39,12 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP = "Cyclone"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 PORT = 47821
 IS_WIN = os.name == "nt"
 LHM_VERSION = "0.9.6"
+UPDATE_URL = os.environ.get("CYCLONE_UPDATE_URL",
+                            "https://raw.githubusercontent.com/h6frfm866w-web/cyclone/main/version.json")
 PIP_PACKAGES = ["psutil", "pythonnet", "pystray", "pillow", "openrgb-python"]
 SIM = "--sim" in sys.argv
 
@@ -114,6 +117,7 @@ DEFAULTS = {
             "use_openrgb": True, "openrgb_host": "127.0.0.1",
             "openrgb_port": 6742},
     "test": {"seconds": 60},
+    "auto_update_check": True,
     "autostart": False,
     "desktop_shortcut": True,
     "history": [],
@@ -1292,6 +1296,104 @@ def job_openrgb(job):
 
 
 # ============================================================================
+# Updates from GitHub
+# ============================================================================
+UPDATE = {"checked": 0, "latest": None, "notes": "", "available": False, "error": "", "url": "", "sha256": ""}
+
+
+def vtuple(v):
+    try:
+        return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
+    except Exception:
+        return (0,)
+
+
+def check_update():
+    try:
+        req = urllib.request.Request(UPDATE_URL + ("&" if "?" in UPDATE_URL else "?") + "t=%d" % time.time(),
+                                     headers={"User-Agent": APP + "/" + VERSION, "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            info = json.loads(r.read().decode("utf-8"))
+        UPDATE.update({"checked": time.time(), "latest": info.get("version"), "notes": info.get("notes", ""),
+                       "url": info.get("url", ""), "sha256": (info.get("sha256") or "").lower(), "error": "",
+                       "min_python": info.get("min_python", "3.10")})
+        UPDATE["available"] = vtuple(info.get("version")) > vtuple(VERSION)
+        if UPDATE["available"]:
+            log("update available:", info.get("version"))
+    except Exception as e:
+        UPDATE.update({"checked": time.time(), "error": "Couldn't check for updates (%s)" % type(e).__name__})
+    return UPDATE
+
+
+def running_script():
+    return os.path.abspath(sys.argv[0])
+
+
+def job_update(job):
+    job["text"] = "Checking for the newest version"
+    check_update()
+    if UPDATE["error"]:
+        raise RuntimeError(UPDATE["error"])
+    if not UPDATE["available"]:
+        job["text"] = "You already have the newest version (%s)" % VERSION
+        job["progress"] = 100
+        return
+    url, want = UPDATE["url"], UPDATE["sha256"]
+    if not url.startswith("https://") and "CYCLONE_UPDATE_URL" not in os.environ:
+        raise RuntimeError("Update link isn't secure, so it was skipped.")
+    job["text"], job["progress"] = "Downloading Cyclone %s" % UPDATE["latest"], 20
+    data = _fetch(url + ("&" if "?" in url else "?") + "t=%d" % time.time(), timeout=60)
+    got = hashlib.sha256(data).hexdigest()
+    if not want or got != want:
+        raise RuntimeError("The download didn't match its checksum, so nothing was changed. Try again in a few minutes.")
+    if b'APP = "Cyclone"' not in data or b'UI_HTML = r"""<!doctype html>' not in data:
+        raise RuntimeError("The download doesn't look like a Cyclone app file, so nothing was changed.")
+    job["text"], job["progress"] = "Installing", 70
+    dst = running_script()
+    backup = dst + ".backup"
+    try:
+        shutil.copy2(dst, backup)
+    except Exception:
+        pass
+    tmp = dst + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dst)
+    log("updated to", UPDATE["latest"], "- restarting")
+    job["text"], job["progress"] = "Restarting Cyclone %s" % UPDATE["latest"], 95
+    threading.Thread(target=restart_backend, daemon=True).start()
+
+
+def restart_backend():
+    time.sleep(1.0)
+    try:
+        CORE.alive = False
+        CORE.restore_all()
+    except Exception:
+        pass
+    args = [pythonw_exe(), running_script(), "--backend", "--restart"] + [a for a in sys.argv[1:] if a == "--sim"]
+    try:
+        SERVER.server_close()
+    except Exception:
+        pass
+    try:
+        if TRAY:
+            TRAY.stop()
+    except Exception:
+        pass
+    subprocess.Popen(args, creationflags=NO_WINDOW, cwd=DATA_DIR)
+    os._exit(0)
+
+
+def update_loop():
+    time.sleep(8)
+    while True:
+        if S.get("auto_update_check", True) and S.get("agreed"):
+            check_update()
+        time.sleep(6 * 3600)
+
+
+# ============================================================================
 # Jobs started from the UI
 # ============================================================================
 CORE = None
@@ -1394,6 +1496,14 @@ def job_pawnio(job):
 # HTTP API
 # ============================================================================
 TOKEN = secrets.token_urlsafe(18)
+if "--restart" in sys.argv:
+    try:
+        with open(TOKEN_PATH, "r") as _f:
+            _old = _f.read().strip()
+            if _old:
+                TOKEN = _old  # keep the open window connected after an update
+    except Exception:
+        pass
 
 
 def fan_json(f):
@@ -1419,7 +1529,7 @@ def state_json():
         "settings": {k: v for k, v in S.data.items() if k != "fans"},
         "jobs": c.jobs, "notes": c.hw.notes,
         "openrgb": {"status": RGB.orgb_status, "devices": RGB.orgb_devices, "installed": SIM or bool(find_openrgb())},
-        "test_running": c.test is not None, "log": LOG_LINES[-30:],
+        "test_running": c.test is not None, "log": LOG_LINES[-30:], "update": UPDATE,
     }
     return st
 
@@ -1540,6 +1650,11 @@ class Handler(BaseHTTPRequestHandler):
                 RGB.orgb = None
             S.patch({"rgb": cfg})
             RGB.apply()
+            return {"ok": True}
+        if path == "/api/update/check":
+            return check_update()
+        if path == "/api/update/install":
+            run_job("update", job_update)
             return {"ok": True}
         if path == "/api/rgb/setup":
             run_job("openrgb", job_openrgb)
@@ -1729,9 +1844,13 @@ def launch():
 
 def backend(open_ui=True):
     global CORE, SERVER
-    try:
-        SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
+    for attempt in range(40 if "--restart" in sys.argv else 1):
+        try:
+            SERVER = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(0.5)
+    else:
         log("already running")
         return
     with open(TOKEN_PATH, "w") as f:
@@ -1743,6 +1862,7 @@ def backend(open_ui=True):
     atexit.register(lambda: CORE.restore_all())
     threading.Thread(target=CORE.loop, daemon=True).start()
     threading.Thread(target=RGB.run, daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
     if S.get("rgb").get("use_openrgb"):
         threading.Thread(target=lambda: (start_openrgb_server(), RGB.connect_openrgb(), RGB.apply()), daemon=True).start()
     start_tray()

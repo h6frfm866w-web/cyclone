@@ -180,6 +180,10 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
     <div class="seg" id="modeSeg"><button data-m="easy">Easy</button><button data-m="cool">Cool</button></div>
     <button class="iconbtn" id="themeBtn" title="Dark / light"><svg width="18" height="18"><use href="#i-moon"/></svg></button>
   </header>
+  <div id="updBar" class="hidden" style="display:flex;align-items:center;gap:12px;padding:10px 20px;background:linear-gradient(90deg,color-mix(in srgb,var(--a1) 22%,var(--bg2)),color-mix(in srgb,var(--a2) 22%,var(--bg2)));border-bottom:1px solid var(--line)">
+    <b>⬆ Update available:</b><span id="updBarText"></span><div class="spacer"></div>
+    <button class="btn primary" onclick="installUpdate()">Update now</button><button class="btn" onclick="this.parentElement.classList.add('hidden');UPD_HIDE=1">Later</button>
+  </div>
   <div class="shell">
     <nav class="side" id="side">
       <button data-p="dash"><svg><use href="#i-dash"/></svg>Dashboard</button>
@@ -331,6 +335,18 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
               <button class="btn danger" id="setQuit">Quit Cyclone</button>
             </div>
           </div>
+          <div class="card" style="grid-column:1/-1">
+            <div class="row" style="justify-content:space-between"><h2 style="margin:0">Updates</h2><span class="tag" id="updTag">-</span></div>
+            <p class="muted" id="updText" style="margin:10px 0"></p>
+            <div class="note hidden" id="updNotes" style="white-space:pre-wrap"></div>
+            <div class="prog hidden" id="updProg" style="margin:10px 0"><i style="width:0"></i></div>
+            <div class="row">
+              <button class="btn" id="updCheck">Check for updates</button>
+              <button class="btn primary hidden" id="updInstall" onclick="installUpdate()">Update now</button>
+              <span class="row small muted" style="margin-left:auto;gap:8px">Check automatically<label class="switch"><input type="checkbox" id="updAuto"><i></i></label></span>
+            </div>
+            <p class="small muted" style="margin-bottom:0">Updates come from the official GitHub page. Cyclone checks the download's fingerprint (SHA-256) before installing, keeps a backup of the old version, then restarts. Fans go back to automatic for a few seconds while it restarts.</p>
+          </div>
           <div class="card" style="grid-column:1/-1;display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:linear-gradient(135deg,color-mix(in srgb,#ff5e5b 18%,var(--card)),color-mix(in srgb,#ffdd00 14%,var(--card)))">
             <div style="font-size:42px;line-height:1">☕</div>
             <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">Enjoying Cyclone?</h2>
@@ -341,7 +357,7 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
             <h2>Log</h2><pre class="small muted" id="logBox" style="white-space:pre-wrap;max-height:200px;overflow:auto;margin:0"></pre>
           </div>
         </div>
-        <p class="small muted" style="margin-top:18px">Cyclone is provided as is, with no warranty. You agreed to use it at your own risk${""}<span id="agreedAt"></span>.</p>
+        <p class="small muted" style="margin-top:18px">Cyclone is provided as is, with no warranty. You agreed to use it at your own risk<span id="agreedAt"></span>.</p>
       </section>
     </main>
   </div>
@@ -881,6 +897,8 @@ $("#histClear").onclick = () => api("/api/history/clear", {}).then(refresh);
 function segSync(sel, v) { $$(sel + " button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); }
 function renderSettings() {
   const s = ST.settings;
+  renderUpdate();
+  $("#agreedAt").textContent = s.agreed_at ? " on " + s.agreed_at : "";
   segSync("#setTheme", s.theme); segSync("#setMode", s.ui_mode); segSync("#setUnits", s.units);
   if (document.activeElement !== $("#setAuto")) $("#setAuto").checked = s.autostart;
   if (document.activeElement !== $("#setDesk")) $("#setDesk").checked = s.desktop_shortcut;
@@ -902,6 +920,44 @@ $("#setApplyStart").onclick = () => api("/api/setup/shortcuts", { desktop: $("#s
 $("#setRerun").onclick = () => openWizard(0);
 $("#setRestart").onclick = () => api("/api/sensors/restart", {}).then(() => { fanIds = ""; toast("Sensors restarted"); refresh(); });
 $("#setQuit").onclick = () => { if (confirm("Quit Cyclone? Fans go back to automatic.")) api("/api/quit", {}).then(() => document.body.innerHTML = "<h2 style='padding:40px'>Cyclone closed. Fans are back on automatic.</h2>"); };
+let UPD_HIDE = 0, UPD_WAIT = null;
+function renderUpdate() {
+  const u = ST.update || {}, j = ST.jobs.update;
+  $("#updTag").textContent = "You have " + ST.version;
+  $("#updTag").className = "tag " + (u.available ? "warn" : "ok");
+  $("#updText").textContent = j && j.running ? j.text :
+    j && j.error ? j.error :
+    u.error ? u.error :
+    u.available ? `Cyclone ${u.latest} is ready to install.` :
+    u.checked ? `You have the newest version. Last checked ${new Date(u.checked * 1000).toLocaleTimeString()}.` : "Not checked yet.";
+  $("#updText").style.color = (j && j.error) || u.error ? "var(--bad)" : "";
+  $("#updNotes").classList.toggle("hidden", !(u.available && u.notes)); $("#updNotes").textContent = u.notes ? "What's new:\n" + u.notes : "";
+  $("#updInstall").classList.toggle("hidden", !u.available || !!(j && j.running));
+  $("#updInstall").textContent = "Update to " + (u.latest || "");
+  $("#updCheck").disabled = !!(j && j.running);
+  $("#updProg").classList.toggle("hidden", !(j && j.running)); $("#updProg i").style.width = ((j && j.progress) || 0) + "%";
+  if (document.activeElement !== $("#updAuto")) $("#updAuto").checked = ST.settings.auto_update_check !== false;
+}
+function renderUpdBar() {
+  const u = (ST && ST.update) || {};
+  $("#updBar").classList.toggle("hidden", !u.available || UPD_HIDE || !ST.settings.agreed);
+  if (u.available) $("#updBarText").textContent = `Cyclone ${u.latest} (you have ${ST.version})`;
+}
+$("#updCheck").onclick = () => api("/api/update/check", {}).then(r => { toast(r.available ? "Update " + r.latest + " found" : r.error || "You're up to date"); refresh(); });
+$("#updAuto").onchange = e => set({ auto_update_check: e.target.checked });
+async function installUpdate() {
+  if (GAME) return;
+  await api("/api/update/install", {});
+  toast("Updating Cyclone...");
+  const from = ST.version;
+  UPD_WAIT = setInterval(async () => {
+    try {
+      const r = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (r.version && r.version !== from) { clearInterval(UPD_WAIT); location.reload(); }
+    } catch (e) { $("#pills").innerHTML = `<span class="pill warn"><i></i>Restarting Cyclone...</span>`; }
+  }, 1000);
+  setTimeout(() => { if (UPD_WAIT) { clearInterval(UPD_WAIT); UPD_WAIT = null; refresh(); } }, 60000);
+}
 function installPawn() { api("/api/setup/pawnio", {}).then(() => { toast("Installing PawnIO..."); refresh(); }); }
 
 // ---------------------------------------------------------------- wizard
@@ -982,6 +1038,7 @@ async function refresh() {
     ST = await api("/api/state");
     applyLook();
     if (!ST.settings.agreed) { $("#agree").classList.add("on"); return; }
+    renderUpdBar();
     renderWizard();
     if (!ST.settings.setup_done && !$("#wizard").classList.contains("on") && !GAME) openWizard(0);
   } catch (e) {
