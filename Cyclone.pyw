@@ -38,7 +38,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP = "Cyclone"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PORT = 47821
 IS_WIN = os.name == "nt"
 LHM_VERSION = "0.9.6"
@@ -378,6 +378,12 @@ table{width:100%;border-collapse:collapse} td,th{padding:8px 6px;text-align:left
               <button class="btn" id="setRestart">Restart sensors</button>
               <button class="btn danger" id="setQuit">Quit Cyclone</button>
             </div>
+          </div>
+          <div class="card" style="grid-column:1/-1;display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:linear-gradient(135deg,color-mix(in srgb,#ff5e5b 18%,var(--card)),color-mix(in srgb,#ffdd00 14%,var(--card)))">
+            <div style="font-size:42px;line-height:1">☕</div>
+            <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">Enjoying Cyclone?</h2>
+              <div class="muted">Cyclone is free. If it helped your PC, you can buy me a coffee on Ko-fi. Totally optional, and thank you!</div></div>
+            <a class="btn big" id="kofiBtn" href="https://ko-fi.com/voltbench" target="_blank" rel="noopener" style="background:#ff5e5b;color:#fff;border:0;text-decoration:none;box-shadow:0 6px 20px rgba(255,94,91,.35)">☕ Support me on Ko-fi</a>
           </div>
           <div class="card" style="grid-column:1/-1">
             <h2>Log</h2><pre class="small muted" id="logBox" style="white-space:pre-wrap;max-height:200px;overflow:auto;margin:0"></pre>

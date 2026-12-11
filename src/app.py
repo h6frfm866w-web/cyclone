@@ -38,7 +38,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP = "Cyclone"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PORT = 47821
 IS_WIN = os.name == "nt"
 LHM_VERSION = "0.9.6"

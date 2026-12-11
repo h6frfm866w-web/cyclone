@@ -2,6 +2,8 @@
 
 **Fan speed, temperature, RGB lighting and AI-game stress tests for your Windows PC — in one file.**
 
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/voltbench)
+
 > ## ⚠️ USE AT YOUR OWN RISK
 > Cyclone changes **fan speeds** and **RGB lighting** on your hardware, and its game tests run your **CPU and graphics card at full power**.
 > It is provided **"AS IS", with NO WARRANTY of any kind**. The authors are **not responsible** for any damage, overheating, data loss, voided warranty or other problems.
@@ -80,6 +82,9 @@ Cyclone does not include these. It downloads or installs them only with your set
 - [pythonnet](https://github.com/pythonnet/pythonnet), [psutil](https://github.com/giampaolo/psutil), [pystray](https://github.com/moses-palmer/pystray), [Pillow](https://python-pillow.org), [openrgb-python](https://github.com/jath03/openrgb-python)
 
 Cyclone is not affiliated with HP, NVIDIA, Intel, AMD, OpenRGB or LibreHardwareMonitor.
+
+## ☕ Support Cyclone
+Cyclone is free. If it helped your PC, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/voltbench)**. It's totally optional, and thank you! There's also a Ko-fi button in the app under **Settings**.
 
 ## License
 [MIT](LICENSE) — free to use, change and share. **No warranty.** See [DISCLAIMER.md](DISCLAIMER.md).
